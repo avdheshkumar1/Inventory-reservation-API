@@ -1,0 +1,216 @@
+# Inventory Reservation API — Team Development Guide
+
+## 1. Overview
+
+This is a .NET 8 ASP.NET Core API written using **C# 10**. It uses EF Core with
+SQLite, Swagger UI for interactive API calls, and xUnit for tests.
+
+The API endpoint is:
+
+```text
+POST /api/inventory/reservations
+```
+
+Reservation outcomes map to HTTP responses as follows:
+
+| Outcome | HTTP status |
+|---|---:|
+| Reserved | 201 Created |
+| Invalid input | 400 Bad Request |
+| SKU not found | 404 Not Found |
+| Insufficient stock | 409 Conflict |
+
+## 2. Prerequisites
+
+- macOS, Windows, or Linux
+- .NET 8 SDK (includes the .NET runtime)
+- Optional: SQLite command-line tool (`sqlite3`) for inspecting or seeding the local DB
+
+Check the installed SDKs and runtimes:
+
+```bash
+dotnet --list-sdks
+dotnet --list-runtimes
+```
+
+The project files target `net8.0` and pin `<LangVersion>10.0</LangVersion>`. Install
+the .NET 8 SDK from [dotnet.microsoft.com/download/dotnet/8.0](https://dotnet.microsoft.com/download/dotnet/8.0).
+Choose Arm64 for Apple Silicon Macs and x64 for Intel Macs.
+
+If only a newer SDK/runtime is installed, an SDK may still build this target, but
+running it requires the .NET 8 runtime unless major-version roll-forward is enabled.
+For local evaluation with a newer runtime, prefix run/test commands with
+`DOTNET_ROLL_FORWARD=Major`; use the .NET 8 SDK/runtime for the normal setup.
+
+## 3. Project layout
+
+```text
+InventoryReservation.sln
+src/InventoryReservation.Api/
+  Controllers/InventoryController.cs
+  Data/InventoryDbContext.cs
+  Entities/Inventory.cs
+  Entities/Reservation.cs
+  Models/ReservationRequest.cs
+  Models/ReservationResult.cs
+  Services/IInventoryReservationService.cs
+  Services/InventoryReservationService.cs
+  Program.cs
+  appsettings.json
+tests/InventoryReservation.Tests/
+  InventoryReservationServiceTests.cs
+```
+
+The default SQLite connection string is `Data Source=inventory.db`. At startup,
+the API creates the schema if it does not exist. The database file is stored in
+the API project's content directory:
+
+```text
+src/InventoryReservation.Api/inventory.db
+```
+
+## 4. Restore, build, and test
+
+Run these commands from the directory containing `InventoryReservation.sln`:
+
+```bash
+dotnet restore InventoryReservation.sln
+dotnet build InventoryReservation.sln
+dotnet test InventoryReservation.sln
+```
+
+If you have only a newer runtime installed, use:
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet test InventoryReservation.sln
+```
+
+The test suite includes:
+
+1. **Concurrency test:** Sends 20 distinct one-unit reservations against five units;
+   verifies exactly five succeed, 15 report insufficient stock, and the final balance
+   is zero.
+2. **Idempotency test:** Repeats a two-unit reservation with the same key; verifies
+   the results are identical and stock is decremented only once.
+
+## 5. Run the API and open Swagger
+
+From the solution directory:
+
+```bash
+dotnet run --project src/InventoryReservation.Api/InventoryReservation.Api.csproj --urls http://localhost:5080
+```
+
+With only a newer runtime installed:
+
+```bash
+DOTNET_ROLL_FORWARD=Major dotnet run --project src/InventoryReservation.Api/InventoryReservation.Api.csproj --urls http://localhost:5080
+```
+
+Open [http://localhost:5080/swagger](http://localhost:5080/swagger) in a browser.
+Use **Try it out** on `POST /api/inventory/reservations`, provide an
+`Idempotency-Key`, enter the JSON body, and select **Execute**. Stop the API with
+Ctrl+C in the terminal running it.
+
+## 6. Seed or inspect inventory
+
+The API creates empty tables but does not automatically add stock. If `sqlite3` is
+installed, run from the solution directory to add 100 units for `SKU-1` without
+overwriting an existing balance:
+
+```bash
+sqlite3 src/InventoryReservation.Api/inventory.db \
+  "INSERT INTO Inventory (Sku, AvailableQuantity) VALUES ('SKU-1', 100) ON CONFLICT(Sku) DO NOTHING;"
+```
+
+Check the current balance:
+
+```bash
+sqlite3 src/InventoryReservation.Api/inventory.db \
+  "SELECT Sku, AvailableQuantity FROM Inventory WHERE Sku = 'SKU-1';"
+```
+
+The SQLite database can also be inspected with any SQLite GUI client. Do not edit
+the database while API requests are in flight.
+
+## 7. Make a reservation
+
+In Swagger, send this header:
+
+```text
+Idempotency-Key: reservation-SKU-1-001
+```
+
+Use this body:
+
+```json
+{
+  "sku": "SKU-1",
+  "quantity": 2
+}
+```
+
+Use a unique key for each logically new reservation. To retry the same logical
+request, reuse its original key; the service returns the first stored outcome and
+does not reserve stock a second time. Reusing a key with a different SKU or quantity
+returns HTTP 409 Conflict and does not change stock.
+
+Example success response (HTTP 201):
+
+```json
+{
+  "status": 0,
+  "sku": "SKU-1",
+  "quantity": 2,
+  "availableQuantity": null
+}
+```
+
+`status: 0` is `Reserved`. Check remaining stock using the SQLite query in the
+previous section; successful responses currently do not return the new balance.
+
+## 8. Reservation correctness sketch
+
+`InventoryReservationService.ReserveAsync` validates and trims the SKU and
+idempotency key, and requires a positive quantity. For every valid request, it
+creates a fresh `DbContext`, starts a Serializable transaction, and checks for a
+stored result before changing stock. If the key exists, it returns the prior result
+only when the SKU and quantity match; otherwise it returns an idempotency conflict.
+For a new key, it executes a conditional database update equivalent to:
+
+```sql
+UPDATE Inventory
+SET AvailableQuantity = AvailableQuantity - @quantity
+WHERE Sku = @sku AND AvailableQuantity >= @quantity;
+```
+
+The database performs the predicate and decrement in one statement, so competing
+requests cannot decrement below zero. If no row is updated, the service distinguishes
+an unknown SKU from insufficient stock. It saves that outcome under the unique
+idempotency key in the same transaction as the stock update, then commits. Concurrent
+lookup/insert attempts are protected by Serializable isolation and the unique
+idempotency-key primary key. SQLite busy/locked errors receive at most three bounded
+retries of the entire operation; each retry starts with a new context and transaction.
+Duplicate-key update errors are resolved by reading the winning record. Other
+database errors and cancellation propagate; database calls receive the caller's
+cancellation token. A transaction not committed is disposed and rolled back.
+
+The inventory table also has a database check constraint preventing negative stock.
+The reservation table uses the idempotency key as its primary key. Valid failure
+outcomes are persisted too, so retrying the same key and same request continues to
+return its original result.
+
+## 9. Before production use
+
+- Add EF Core migrations and apply them as a deployment step instead of relying on
+  `EnsureCreated`.
+- Run concurrency and idempotency integration tests using the actual production
+  database provider; locking and constraint behavior varies by provider.
+- Configure bounded retries for the production provider's transient contention errors
+  (for example, SQL Server deadlocks) around the entire transaction, using a fresh
+  context for every attempt. The current bounded retry handler specifically handles
+  SQLite busy/locked errors.
+- Decide on idempotency-key retention, authentication, rate limiting, and operational
+  logging appropriate to the deployment.
+- Configure persistent storage and backups for the SQLite file, or select a
+  server-based relational database for multi-instance deployment.
