@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
+using InventoryReservation.Application.Reservations;
+using InventoryReservation.Domain.Reservations;
 using InventoryReservation.Api.Models;
-using InventoryReservation.Api.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace InventoryReservation.Api.Controllers;

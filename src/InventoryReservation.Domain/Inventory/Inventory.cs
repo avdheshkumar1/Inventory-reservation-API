@@ -1,6 +1,6 @@
-namespace InventoryReservation.Api.Entities;
+namespace InventoryReservation.Domain.Inventory;
 
-public sealed class Inventory
+public sealed class InventoryItem
 {
     public string Sku { get; set; } = "";
     public int AvailableQuantity { get; set; }

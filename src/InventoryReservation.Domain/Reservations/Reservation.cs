@@ -1,6 +1,4 @@
-using InventoryReservation.Api.Models;
-
-namespace InventoryReservation.Api.Entities;
+namespace InventoryReservation.Domain.Reservations;
 
 public sealed class Reservation
 {

@@ -1,6 +1,6 @@
-using InventoryReservation.Api.Models;
+using InventoryReservation.Domain.Reservations;
 
-namespace InventoryReservation.Api.Services;
+namespace InventoryReservation.Application.Reservations;
 
 public interface IInventoryReservationService
 {

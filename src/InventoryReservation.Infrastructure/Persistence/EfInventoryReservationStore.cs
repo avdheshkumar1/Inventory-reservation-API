@@ -1,70 +1,52 @@
 using System.Data;
-using InventoryReservation.Api.Data;
-using InventoryReservation.Api.Entities;
-using InventoryReservation.Api.Models;
+using InventoryReservation.Application.Reservations;
+using InventoryReservation.Domain.Inventory;
+using InventoryReservation.Domain.Reservations;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
-namespace InventoryReservation.Api.Services;
+namespace InventoryReservation.Infrastructure.Persistence;
 
-public sealed class InventoryReservationService : IInventoryReservationService
+public sealed class EfInventoryReservationStore : IInventoryReservationStore
 {
     private const int MaxContentionRetries = 3;
     private readonly IDbContextFactory<InventoryDbContext> _dbContextFactory;
 
-    public InventoryReservationService(
+    public EfInventoryReservationStore(
         IDbContextFactory<InventoryDbContext> dbContextFactory)
     {
         _dbContextFactory = dbContextFactory;
     }
 
-    public async Task<ReservationResult> ReserveAsync(
+    public async Task<ReservationResult> ReserveAtomicallyAsync(
         string sku,
         int quantity,
         string idempotencyKey,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(sku) ||
-            quantity <= 0 ||
-            string.IsNullOrWhiteSpace(idempotencyKey))
+        for (var attempt = 0; ; attempt++)
         {
-            return new ReservationResult(ReservationStatus.InvalidRequest);
-        }
-
-        sku = sku.Trim();
-        idempotencyKey = idempotencyKey.Trim();
-
-        if (sku.Length > 128 || idempotencyKey.Length > 256)
-        {
-            return new ReservationResult(ReservationStatus.InvalidRequest);
-        }
-
-        try
-        {
-            for (var attempt = 0; ; attempt++)
+            try
             {
-                try
-                {
-                    return await ReserveOnceAsync(sku, quantity, idempotencyKey, ct);
-                }
-                catch (Exception exception) when (
-                    attempt < MaxContentionRetries &&
-                    IsSqliteContention(exception))
-                {
-                    var delay = TimeSpan.FromMilliseconds(50 * (1 << attempt));
-                    await Task.Delay(delay, ct);
-                }
+                return await ReserveOnceAsync(sku, quantity, idempotencyKey, ct);
             }
-        }
-        catch (DbUpdateException)
-        {
-            var previousResult = await FindByIdempotencyKeyAsync(idempotencyKey, ct);
-            if (previousResult is null)
+            catch (Exception exception) when (
+                attempt < MaxContentionRetries &&
+                IsSqliteContention(exception))
             {
-                throw;
+                var delay = TimeSpan.FromMilliseconds(50 * (1 << attempt));
+                await Task.Delay(delay, ct);
             }
+            catch (DbUpdateException)
+            {
+                var existing = await FindByIdempotencyKeyAsync(idempotencyKey, ct);
+                if (existing is null)
+                {
+                    throw;
+                }
 
-            return MatchExistingRequest(previousResult, sku, quantity);
+                return MatchExistingRequest(existing, sku, quantity);
+            }
         }
     }
 
@@ -103,13 +85,13 @@ public sealed class InventoryReservationService : IInventoryReservationService
         CancellationToken ct)
     {
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
-        var record = await db.Reservations
+        var reservation = await db.Reservations
             .AsNoTracking()
             .SingleOrDefaultAsync(
-                reservation => reservation.IdempotencyKey == idempotencyKey,
+                item => item.IdempotencyKey == idempotencyKey,
                 ct);
 
-        return record?.ToResult();
+        return reservation?.ToResult();
     }
 
     private async Task<ReservationResult> ReserveOnceAsync(
@@ -131,8 +113,10 @@ public sealed class InventoryReservationService : IInventoryReservationService
 
         if (existing is not null)
         {
-            var existingResult = existing.ToResult();
-            var repeatedResult = MatchExistingRequest(existingResult, sku, quantity);
+            var repeatedResult = MatchExistingRequest(
+                existing.ToResult(),
+                sku,
+                quantity);
             await transaction.CommitAsync(ct);
             return repeatedResult;
         }

@@ -2,7 +2,8 @@
 
 ## 1. Overview
 
-This is a .NET 8 ASP.NET Core API written using **C# 10**. It uses EF Core with
+This is a .NET 8 ASP.NET Core API written using **C# 10** and organized into
+Domain, Application, Infrastructure, and API projects. It uses EF Core with
 SQLite, Swagger UI for interactive API calls, and xUnit for tests.
 
 The API endpoint is:
@@ -46,20 +47,31 @@ For local evaluation with a newer runtime, prefix run/test commands with
 
 ```text
 InventoryReservation.sln
+src/InventoryReservation.Domain/
+  Inventory/Inventory.cs
+  Reservations/Reservation.cs
+  Reservations/ReservationResult.cs
+src/InventoryReservation.Application/
+  Reservations/IInventoryReservationService.cs
+  Reservations/IInventoryReservationStore.cs
+  Reservations/InventoryReservationService.cs
+src/InventoryReservation.Infrastructure/
+  Persistence/InventoryDbContext.cs
+  Persistence/EfInventoryReservationStore.cs
 src/InventoryReservation.Api/
   Controllers/InventoryController.cs
-  Data/InventoryDbContext.cs
-  Entities/Inventory.cs
-  Entities/Reservation.cs
   Models/ReservationRequest.cs
-  Models/ReservationResult.cs
-  Services/IInventoryReservationService.cs
-  Services/InventoryReservationService.cs
   Program.cs
   appsettings.json
 tests/InventoryReservation.Tests/
   InventoryReservationServiceTests.cs
 ```
+
+The dependency direction is inward: Domain has no project dependencies;
+Application depends on Domain and defines the persistence port;
+Infrastructure implements that port using EF Core and SQLite; API is the
+composition root that wires Application and Infrastructure together. Controllers
+depend on the Application service abstraction, not on EF Core.
 
 The default SQLite connection string is `Data Source=inventory.db`. At startup,
 the API creates the schema if it does not exist. The database file is stored in
@@ -171,12 +183,14 @@ previous section; successful responses currently do not return the new balance.
 
 ## 8. Reservation correctness sketch
 
-`InventoryReservationService.ReserveAsync` validates and trims the SKU and
-idempotency key, and requires a positive quantity. For every valid request, it
-creates a fresh `DbContext`, starts a Serializable transaction, and checks for a
-stored result before changing stock. If the key exists, it returns the prior result
-only when the SKU and quantity match; otherwise it returns an idempotency conflict.
-For a new key, it executes a conditional database update equivalent to:
+`Application.Reservations.InventoryReservationService` validates and trims the SKU
+and idempotency key, and requires a positive quantity. It delegates the valid
+request to `IInventoryReservationStore`. The Infrastructure implementation,
+`EfInventoryReservationStore`, creates a fresh `DbContext`, starts a Serializable
+transaction, and checks for a stored result before changing stock. If the key
+exists, it returns the prior result only when the SKU and quantity match; otherwise
+it returns an idempotency conflict. For a new key, it executes a conditional
+database update equivalent to:
 
 ```sql
 UPDATE Inventory

@@ -20,5 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/InventoryReservation.Api/InventoryReservation.Api.csproj" />
+    <ProjectReference Include="../../src/InventoryReservation.Application/InventoryReservation.Application.csproj" />
+    <ProjectReference Include="../../src/InventoryReservation.Domain/InventoryReservation.Domain.csproj" />
+    <ProjectReference Include="../../src/InventoryReservation.Infrastructure/InventoryReservation.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

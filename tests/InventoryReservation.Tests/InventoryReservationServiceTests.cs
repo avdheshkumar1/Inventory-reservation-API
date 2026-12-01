@@ -1,7 +1,7 @@
-using InventoryReservation.Api.Data;
-using InventoryReservation.Api.Entities;
-using InventoryReservation.Api.Models;
-using InventoryReservation.Api.Services;
+using InventoryReservation.Application.Reservations;
+using InventoryReservation.Domain.Inventory;
+using InventoryReservation.Domain.Reservations;
+using InventoryReservation.Infrastructure.Persistence;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -16,7 +16,7 @@ public sealed class InventoryReservationServiceTests
         await using var database = await TestDatabase.CreateAsync(
             sku: "SKU-1",
             availableQuantity: 5);
-        var service = new InventoryReservationService(database.Factory);
+        var service = CreateService(database);
 
         var results = await Task.WhenAll(
             Enumerable.Range(0, 20)
@@ -39,7 +39,7 @@ public sealed class InventoryReservationServiceTests
         await using var database = await TestDatabase.CreateAsync(
             sku: "SKU-1",
             availableQuantity: 3);
-        var service = new InventoryReservationService(database.Factory);
+        var service = CreateService(database);
 
         var first = await service.ReserveAsync(
             "SKU-1",
@@ -63,7 +63,7 @@ public sealed class InventoryReservationServiceTests
         await using var database = await TestDatabase.CreateAsync(
             sku: "SKU-1",
             availableQuantity: 5);
-        var service = new InventoryReservationService(database.Factory);
+        var service = CreateService(database);
 
         var first = await service.ReserveAsync(
             "SKU-1",
@@ -89,7 +89,7 @@ public sealed class InventoryReservationServiceTests
         await using var database = await TestDatabase.CreateAsync(
             sku: "SKU-1",
             availableQuantity: 5);
-        var service = new InventoryReservationService(database.Factory);
+        var service = CreateService(database);
 
         var results = await Task.WhenAll(
             Enumerable.Range(0, 10)
@@ -103,6 +103,12 @@ public sealed class InventoryReservationServiceTests
             Assert.Equal(ReservationStatus.Reserved, result.Status));
         Assert.All(results, result => Assert.Equal(results[0], result));
         Assert.Equal(3, await database.GetAvailableQuantityAsync("SKU-1"));
+    }
+
+    private static InventoryReservationService CreateService(TestDatabase database)
+    {
+        var store = new EfInventoryReservationStore(database.Factory);
+        return new InventoryReservationService(store);
     }
 
     private sealed class TestDatabase : IAsyncDisposable
@@ -135,7 +141,7 @@ public sealed class InventoryReservationServiceTests
 
             await using var db = await factory.CreateDbContextAsync();
             await db.Database.EnsureCreatedAsync();
-            db.Inventory.Add(new Inventory
+            db.Inventory.Add(new InventoryItem
             {
                 Sku = sku,
                 AvailableQuantity = availableQuantity

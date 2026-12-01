@@ -1,7 +1,8 @@
-using InventoryReservation.Api.Entities;
+using InventoryReservation.Domain.Inventory;
+using InventoryReservation.Domain.Reservations;
 using Microsoft.EntityFrameworkCore;
 
-namespace InventoryReservation.Api.Data;
+namespace InventoryReservation.Infrastructure.Persistence;
 
 public sealed class InventoryDbContext : DbContext
 {
@@ -10,12 +11,12 @@ public sealed class InventoryDbContext : DbContext
     {
     }
 
-    public DbSet<Inventory> Inventory => Set<Inventory>();
+    public DbSet<InventoryItem> Inventory => Set<InventoryItem>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<Inventory>(entity =>
+        modelBuilder.Entity<InventoryItem>(entity =>
         {
             entity.HasKey(item => item.Sku);
             entity.Property(item => item.Sku).HasMaxLength(128);

@@ -1,4 +1,4 @@
-namespace InventoryReservation.Api.Models;
+namespace InventoryReservation.Domain.Reservations;
 
 public enum ReservationStatus
 {

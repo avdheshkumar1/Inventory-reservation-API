@@ -1,5 +1,5 @@
-using InventoryReservation.Api.Data;
-using InventoryReservation.Api.Services;
+using InventoryReservation.Application.Reservations;
+using InventoryReservation.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -12,6 +12,7 @@ builder.Services.AddDbContextFactory<InventoryDbContext>(options =>
         builder.Configuration.GetConnectionString("Inventory")
         ?? throw new InvalidOperationException(
             "The Inventory connection string is not configured.")));
+builder.Services.AddScoped<IInventoryReservationStore, EfInventoryReservationStore>();
 builder.Services.AddScoped<IInventoryReservationService, InventoryReservationService>();
 
 var app = builder.Build();
